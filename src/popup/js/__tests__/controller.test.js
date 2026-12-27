@@ -15,6 +15,10 @@ const mockAutoDetectPages = jest.fn().mockReturnValue({
 	reason: null,
 });
 
+const mockSaveAutoScrollState = jest.fn().mockResolvedValue(undefined);
+const mockGetAutoScrollState = jest.fn().mockResolvedValue(null);
+const mockClearAutoScrollState = jest.fn().mockResolvedValue(undefined);
+
 jest.mock('../model', () => ({
 	getState: (key) => mockState[key],
 	setState: (key, value) => {
@@ -28,6 +32,9 @@ jest.mock('../model', () => ({
 	getAppliedFiltersForPage: jest.fn(),
 	saveAppliedFiltersForPage: jest.fn(),
 	buildAppliedFiltersState: jest.fn(),
+	saveAutoScrollState: (...a) => mockSaveAutoScrollState(...a),
+	getAutoScrollState: (...a) => mockGetAutoScrollState(...a),
+	clearAutoScrollState: (...a) => mockClearAutoScrollState(...a),
 }));
 
 jest.mock('../../../utils/autoDetectPages', () => ({
@@ -53,7 +60,15 @@ jest.mock('../views/DownloadView', () => ({
 }));
 jest.mock('../views/SearchView', () => ({ __esModule: true, default: { addHandlerSearch: jest.fn(), addHandlerClearSearch: jest.fn() } }));
 
-import { runAutoDetectAndApply, setAllSelectedAndRender, autoFetchAndScrollController } from '../controller';
+import {
+	runAutoDetectAndApply,
+	setAllSelectedAndRender,
+	autoFetchAndScrollController,
+	init,
+	restoreAutoScrollOverlayFromStorage,
+	clearIdleAutoScrollUi,
+	resumeAutoScrollTracking,
+} from '../controller';
 
 describe('auto-detect controller', () => {
 	const twoImages = [
@@ -241,5 +256,117 @@ describe('autoFetchAndScrollController', () => {
 		expect(elementMap.autoFetchStatus.className).toBe('auto-fetch-status warning');
 		expect(elementMap.autoFetchStatus.textContent).toBe('Auto-Fetch cancelled.');
 		expect(overlayMock.style.display).toBe('none');
+	});
+});
+
+describe('auto-scroll restoration across popup reopen', () => {
+	let elementMap;
+	let selectorMap;
+	let registeredListener;
+
+	beforeEach(() => {
+		jest.clearAllMocks();
+		Object.keys(mockState).forEach((k) => delete mockState[k]);
+		clearIdleAutoScrollUi();
+		mockState.currentTabId = 77;
+		registeredListener = null;
+
+		elementMap = {
+			autoFetchScroll: { disabled: false, textContent: 'Auto-Fetch / Auto-Scroll', addEventListener: jest.fn() },
+			autoDetectRescan: { disabled: false, addEventListener: jest.fn() },
+			autoDetectToggle: { checked: true, addEventListener: jest.fn() },
+			autoDetectHint: { textContent: '', style: { display: '' } },
+			autoFetchStatus: { textContent: '', className: 'auto-fetch-status', style: { display: 'none' } },
+		};
+		selectorMap = {
+			'#downloading_overlay': { style: { display: 'none' }, classList: { add: jest.fn(), remove: jest.fn() } },
+			'#download_overlay_title': { textContent: '' },
+			'#download_progress_fill': { style: { width: '0%' } },
+			'#download_progress_text': { textContent: '' },
+			'#download_error_message': { textContent: '', classList: { add: jest.fn(), remove: jest.fn() } },
+			'#download_overlay_close': { style: { display: 'none' } },
+			'#query': { value: '' },
+		};
+		global.document = {
+			getElementById: jest.fn((id) => elementMap[id] || null),
+			querySelector: jest.fn((sel) => selectorMap[sel] || null),
+		};
+		global.browser = {
+			tabs: {
+				sendMessage: jest.fn(),
+			},
+			runtime: {
+				onMessage: {
+					addListener: jest.fn((fn) => {
+						registeredListener = fn;
+					}),
+					removeListener: jest.fn(),
+				},
+			},
+		};
+	});
+
+	it('restores progress overlay from storage and keeps it visible during init() while auto-scrolling', async () => {
+		mockGetAutoScrollState.mockResolvedValue({
+			inProgress: true,
+			progress: 48,
+			text: 'Loading pages safely… (8 images detected)',
+		});
+
+		const restored = await restoreAutoScrollOverlayFromStorage(77);
+		expect(restored).toBe(true);
+		expect(selectorMap['#downloading_overlay'].style.display).toBe('flex');
+		expect(selectorMap['#download_progress_fill'].style.width).toBe('48%');
+		expect(selectorMap['#download_progress_text'].textContent).toBe('Loading pages safely… (8 images detected)');
+		expect(elementMap.autoFetchScroll.disabled).toBe(true);
+
+		await init({ images: [], title: 'Chapter 1', pageUrl: 'https://example.com/ch1' });
+
+		// init() must keep the restored auto-scroll overlay visible and skip auto-detect
+		expect(selectorMap['#downloading_overlay'].style.display).toBe('flex');
+		expect(mockAutoDetectPages).not.toHaveBeenCalled();
+	});
+
+	it('updates live progress and populates images + status banner when reopened popup receives autoScrollComplete', async () => {
+		const fetched = [
+			{ src: 'https://cdn.example.com/01.jpg', type: 'url', width: 800, height: 1200 },
+			{ src: 'https://cdn.example.com/02.jpg', type: 'url', width: 800, height: 1200 },
+		];
+		global.browser.tabs.sendMessage.mockResolvedValue({
+			inProgress: false,
+			lastResult: { cancelled: false, images: fetched, title: 'Chapter 1' },
+		});
+		mockAutoDetectPages.mockReturnValue({
+			confidence: 0.92,
+			selected: fetched,
+			reason: null,
+		});
+
+		resumeAutoScrollTracking(77, { progress: 30, text: 'Scrolling...' });
+		expect(selectorMap['#download_progress_fill'].style.width).toBe('30%');
+		expect(typeof registeredListener).toBe('function');
+
+		// Live progress update from content script
+		registeredListener(
+			{ type: 'autoScrollProgress', progress: 75, text: 'Loading pages safely… (2 images detected)' },
+			{ tab: { id: 77 } }
+		);
+		expect(selectorMap['#download_progress_fill'].style.width).toBe('75%');
+		expect(selectorMap['#download_progress_text'].textContent).toBe('Loading pages safely… (2 images detected)');
+
+		// Completion event from content script
+		await registeredListener(
+			{ type: 'autoScrollComplete', cancelled: false, totalCount: 2, loadedCount: 2, error: null },
+			{ tab: { id: 77 } }
+		);
+		// Flush async onComplete promise chain
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(mockClearAutoScrollState).toHaveBeenCalledWith(77);
+		expect(mockImagesRender).toHaveBeenCalled();
+		expect(elementMap.autoFetchStatus.className).toBe('auto-fetch-status success');
+		expect(elementMap.autoFetchStatus.textContent).toBe('Loaded 2/2 images (2 selected).');
+		expect(selectorMap['#downloading_overlay'].style.display).toBe('none');
+		expect(elementMap.autoFetchScroll.disabled).toBe(false);
 	});
 });

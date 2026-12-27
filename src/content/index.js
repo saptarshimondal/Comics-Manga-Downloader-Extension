@@ -12,6 +12,13 @@ import JSZip from 'jszip';
   }
   window.hasRun = true;
   let cancelActiveScroll = null;
+  const autoScrollState = {
+    inProgress: false,
+    progress: 0,
+    text: '',
+    imageCount: 0,
+    lastResult: null,
+  };
 
   const fetchImages = function () {
     const imgs = document.querySelectorAll("img");
@@ -600,6 +607,16 @@ import JSZip from 'jszip';
       return Promise.resolve({ cancelled: true });
     }
 
+    if (data.method === 'getAutoScrollStatus') {
+      return Promise.resolve({
+        inProgress: autoScrollState.inProgress,
+        progress: autoScrollState.progress,
+        text: autoScrollState.text,
+        imageCount: autoScrollState.imageCount,
+        lastResult: autoScrollState.lastResult,
+      });
+    }
+
     if (data.method === 'autoScrollAndFetch') {
       if (cancelActiveScroll) {
         return Promise.resolve({ busy: true, cancelled: false, images: [], title: fetchTitle() });
@@ -608,11 +625,26 @@ import JSZip from 'jszip';
       cancelActiveScroll = () => {
         cancelledByCaller = true;
       };
+      autoScrollState.inProgress = true;
+      autoScrollState.progress = 5;
+      autoScrollState.text = 'Scrolling page behind spoiler shield...';
+      autoScrollState.imageCount = 0;
+      autoScrollState.lastResult = null;
+      browser.runtime.sendMessage({
+        type: 'autoScrollProgress',
+        progress: autoScrollState.progress,
+        text: autoScrollState.text,
+        imageCount: 0,
+      }).catch(() => {});
+
       return (async () => {
         try {
           const scrollResult = await autoScrollPage({
             isCancelled: () => cancelledByCaller,
             onProgress: (progress, text, imageCount) => {
+              autoScrollState.progress = progress;
+              autoScrollState.text = text;
+              autoScrollState.imageCount = imageCount || 0;
               browser.runtime.sendMessage({
                 type: 'autoScrollProgress',
                 progress,
@@ -624,14 +656,54 @@ import JSZip from 'jszip';
 
           const title = fetchTitle();
           if (scrollResult.cancelled) {
-            return { cancelled: true, images: [], title };
+            const cancelledResult = { cancelled: true, images: [], title, error: null };
+            autoScrollState.inProgress = false;
+            autoScrollState.lastResult = cancelledResult;
+            browser.runtime.sendMessage({
+              type: 'autoScrollComplete',
+              cancelled: true,
+              totalCount: 0,
+              loadedCount: 0,
+              error: null,
+            }).catch(() => {});
+            return cancelledResult;
           }
 
           const domImages = fetchImages();
           const images = mergeSnapshotsWithImages(domImages, scrollResult.snapshots);
+          const totalCount = images.length;
+          const loadedCount = images.filter((img) => Number(img.width) > 0 && Number(img.height) > 0).length;
+          const finalResult = { cancelled: false, images, title, error: null };
+          autoScrollState.inProgress = false;
+          autoScrollState.progress = 100;
+          autoScrollState.imageCount = totalCount;
+          autoScrollState.lastResult = finalResult;
 
-          return { cancelled: false, images, title };
+          browser.runtime.sendMessage({
+            type: 'autoScrollComplete',
+            cancelled: false,
+            totalCount,
+            loadedCount,
+            error: null,
+          }).catch(() => {});
+
+          return finalResult;
+        } catch (err) {
+          const errMsg = (err && err.message) ? err.message : 'Auto-scroll failed';
+          const title = fetchTitle();
+          const errResult = { cancelled: false, images: [], title, error: errMsg };
+          autoScrollState.inProgress = false;
+          autoScrollState.lastResult = errResult;
+          browser.runtime.sendMessage({
+            type: 'autoScrollComplete',
+            cancelled: false,
+            totalCount: 0,
+            loadedCount: 0,
+            error: errMsg,
+          }).catch(() => {});
+          throw err;
         } finally {
+          autoScrollState.inProgress = false;
           cancelActiveScroll = null;
         }
       })();

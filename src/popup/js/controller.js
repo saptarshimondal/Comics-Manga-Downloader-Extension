@@ -2,7 +2,7 @@ import ImagesView from './views/ImagesView';
 import DownloadView from './views/DownloadView';
 import SearchView from './views/SearchView';
 import SelectAllCheckBoxView from './views/SelectAllCheckBoxView';
-import { initState, getState, setState, getAppliedFiltersForPage, saveAppliedFiltersForPage, buildAppliedFiltersState } from './model';
+import { initState, getState, setState, getAppliedFiltersForPage, saveAppliedFiltersForPage, buildAppliedFiltersState, saveAutoScrollState, getAutoScrollState, clearAutoScrollState } from './model';
 import { dump } from './helpers';
 import { autoDetectPages } from '../../utils/autoDetectPages';
 
@@ -18,6 +18,7 @@ const persistAppliedFilters = async () => {
 const imageKey = (img) => `${img.src}|${img.type || (img.src && img.src.startsWith('data') ? 'data' : 'url')}`;
 
 let isAutoScrolling = false;
+let activeAutoScrollListener = null;
 
 const applyAutoDetectSelection = (filteredImages) => {
 	const result = autoDetectPages(filteredImages);
@@ -112,7 +113,7 @@ export const runAutoDetectAndApply = (force = false) => {
 			rescanBtn.disabled = false;
 			rescanBtn.textContent = 'Rescan';
 		}
-		if (overlay && !DownloadView.isDownloading) {
+		if (overlay && !DownloadView.isDownloading && !isAutoScrolling) {
 			overlay.classList.remove('show');
 			overlay.style.display = 'none';
 		}
@@ -366,15 +367,7 @@ const setAutoFetchStatus = (type, message) => {
 	statusEl.style.display = 'block';
 };
 
-/**
- * Auto-scroll the active tab behind a Spoiler Shield to trigger lazy-loaded images,
- * refresh the popup image list + auto-detect, and show a loaded x/x status banner
- * so the user can review and manually click Download.
- */
-export const autoFetchAndScrollController = async () => {
-	if (isAutoScrolling || DownloadView.isDownloading) return;
-	isAutoScrolling = true;
-
+const showAutoScrollOverlay = (progress = 5, text = 'Scrolling page behind spoiler shield...') => {
 	const autoFetchBtn = document.getElementById('autoFetchScroll');
 	const rescanBtn = document.getElementById('autoDetectRescan');
 	const overlay = document.querySelector('#downloading_overlay');
@@ -384,8 +377,6 @@ export const autoFetchAndScrollController = async () => {
 	const errorMsg = document.querySelector('#download_error_message');
 	const closeBtn = document.querySelector('#download_overlay_close');
 
-	setAutoFetchStatus(null);
-
 	if (autoFetchBtn) {
 		autoFetchBtn.disabled = true;
 		autoFetchBtn.textContent = 'Auto-Scrolling...';
@@ -394,8 +385,8 @@ export const autoFetchAndScrollController = async () => {
 
 	if (overlay && overlayTitle && progressText) {
 		overlayTitle.textContent = 'Auto-Fetching Pages...';
-		progressText.textContent = 'Scrolling page behind spoiler shield...';
-		if (progressFill) progressFill.style.width = '5%';
+		progressText.textContent = text || 'Scrolling page behind spoiler shield...';
+		if (progressFill) progressFill.style.width = `${progress ?? 5}%`;
 		if (errorMsg) {
 			errorMsg.textContent = '';
 			errorMsg.classList.remove('show');
@@ -404,9 +395,247 @@ export const autoFetchAndScrollController = async () => {
 		overlay.classList.add('show');
 		overlay.style.display = 'flex';
 	}
+};
+
+const detachAutoScrollListener = () => {
+	if (activeAutoScrollListener && typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
+		browser.runtime.onMessage.removeListener(activeAutoScrollListener);
+	}
+	activeAutoScrollListener = null;
+};
+
+const resetAutoScrollControls = () => {
+	isAutoScrolling = false;
+	const autoFetchBtn = document.getElementById('autoFetchScroll');
+	const rescanBtn = document.getElementById('autoDetectRescan');
+	if (autoFetchBtn) {
+		autoFetchBtn.disabled = false;
+		autoFetchBtn.textContent = 'Auto-Fetch / Auto-Scroll';
+	}
+	if (rescanBtn) rescanBtn.disabled = false;
+};
+
+const hideAutoScrollOverlayIfIdle = () => {
+	const overlay = document.querySelector('#downloading_overlay');
+	if (overlay && !DownloadView.isDownloading && !isAutoScrolling) {
+		overlay.classList.remove('show');
+		overlay.style.display = 'none';
+	}
+};
+
+const showAutoScrollErrorOverlay = (errorMessage) => {
+	const overlay = document.querySelector('#downloading_overlay');
+	const overlayTitle = document.querySelector('#download_overlay_title');
+	const progressText = document.querySelector('#download_progress_text');
+	const errorMsg = document.querySelector('#download_error_message');
+	const closeBtn = document.querySelector('#download_overlay_close');
+	if (overlay && errorMsg && progressText) {
+		if (overlayTitle) overlayTitle.textContent = 'Auto-Fetch Failed';
+		progressText.textContent = 'Could not complete auto-scroll.';
+		errorMsg.textContent = errorMessage || 'Please scroll manually and click Rescan.';
+		errorMsg.classList.add('show');
+		if (closeBtn) closeBtn.style.display = 'inline-block';
+		overlay.classList.add('show', 'show-close');
+		overlay.style.display = 'flex';
+	}
+};
+
+const applyAutoScrollStatusBanner = (totalCount, loadedCount, selectedCount) => {
+	if (totalCount === 0 || loadedCount === 0) {
+		setAutoFetchStatus('error', `Auto-Fetch failed: loaded ${loadedCount}/${totalCount} images.`);
+	} else if (loadedCount < totalCount) {
+		setAutoFetchStatus('warning', `Loaded ${loadedCount}/${totalCount} images (${selectedCount} selected).`);
+	} else {
+		setAutoFetchStatus('success', `Loaded ${loadedCount}/${totalCount} images (${selectedCount} selected).`);
+	}
+};
+
+const applyAutoScrollResult = async (response) => {
+	if (!response || response.busy) {
+		isAutoScrolling = false;
+		hideAutoScrollOverlayIfIdle();
+		return;
+	}
+
+	if (response.error) {
+		setAutoFetchStatus('error', `Auto-Fetch failed: ${response.error} (loaded 0/0 images).`);
+		isAutoScrolling = false;
+		showAutoScrollErrorOverlay(response.error);
+		return;
+	}
+
+	if (response.cancelled) {
+		setAutoFetchStatus('warning', 'Auto-Fetch cancelled.');
+		isAutoScrolling = false;
+		hideAutoScrollOverlayIfIdle();
+		return;
+	}
+
+	const freshImages = Array.isArray(response.images) ? response.images : [];
+	const freshTitle = response.title != null ? response.title : getState('title');
+	const savedQuery = getState('query') || '';
+	const savedDimensions = getState('selectedDimensionFilters') || [];
+
+	initState({ images: freshImages, title: freshTitle });
+	setState('query', savedQuery);
+	setState('selectedDimensionFilters', savedDimensions);
+	setState('filteredImages', []); // Ensure newly discovered images default to checked on applyFilters
+
+	applyFilters();
+
+	let filteredImages = getState('filteredImages') || [];
+	if (getState('autoDetectEnabled') !== false && filteredImages.length > 0) {
+		filteredImages = applyAutoDetectSelection(filteredImages);
+	} else {
+		persistAppliedFilters();
+	}
+
+	SelectAllCheckBoxView.render(filteredImages);
+	ImagesView.render(filteredImages);
+	DownloadView.render(filteredImages);
+
+	if (!filteredImages.length) {
+		await imagesController();
+	}
+
+	const totalCount = freshImages.length;
+	const loadedCount = freshImages.filter((img) => Number(img.width) > 0 && Number(img.height) > 0).length;
+	const selectedCount = filteredImages.filter((img) => img.checked).length;
+	applyAutoScrollStatusBanner(totalCount, loadedCount, selectedCount);
+
+	isAutoScrolling = false;
+	hideAutoScrollOverlayIfIdle();
+};
+
+const attachAutoScrollMessageListener = (tabId, { onComplete } = {}) => {
+	detachAutoScrollListener();
+	if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.onMessage) return;
+
+	const progressFill = document.querySelector('#download_progress_fill');
+	const progressText = document.querySelector('#download_progress_text');
+
+	activeAutoScrollListener = (message, sender) => {
+		const senderTabId = sender && sender.tab ? sender.tab.id : null;
+		if (senderTabId != null && senderTabId !== tabId) return false;
+		if (message && message.type === 'autoScrollProgress') {
+			if (progressFill && message.progress != null) {
+				progressFill.style.width = `${message.progress}%`;
+			}
+			if (progressText && message.text) {
+				progressText.textContent = message.text;
+			}
+		} else if (message && message.type === 'autoScrollComplete' && typeof onComplete === 'function') {
+			onComplete(message);
+		}
+		return false;
+	};
+	browser.runtime.onMessage.addListener(activeAutoScrollListener);
+};
+
+/**
+ * Restore the auto-scroll overlay immediately from persisted storage before content script queries.
+ */
+export const restoreAutoScrollOverlayFromStorage = async (tabId) => {
+	if (tabId == null) return false;
+	const saved = await getAutoScrollState(tabId);
+	if (saved && saved.inProgress) {
+		isAutoScrolling = true;
+		showAutoScrollOverlay(saved.progress ?? 5, saved.text || 'Scrolling page behind spoiler shield...');
+		return true;
+	}
+	return false;
+};
+
+/**
+ * Clear in-progress popup UI state if storage showed inProgress but the tab already finished.
+ */
+export const clearIdleAutoScrollUi = () => {
+	detachAutoScrollListener();
+	resetAutoScrollControls();
+};
+
+/**
+ * Re-attach live progress and completion tracking when popup reopens mid-scroll.
+ */
+export const resumeAutoScrollTracking = (tabId, status = {}) => {
+	isAutoScrolling = true;
+	setAutoFetchStatus(null);
+	showAutoScrollOverlay(status.progress ?? 5, status.text || 'Scrolling page behind spoiler shield...');
+
+	attachAutoScrollMessageListener(tabId, {
+		onComplete: async (completionMsg) => {
+			detachAutoScrollListener();
+			try {
+				await clearAutoScrollState(tabId);
+				if (completionMsg && completionMsg.error) {
+					await applyAutoScrollResult({ error: completionMsg.error });
+					return;
+				}
+				if (completionMsg && completionMsg.cancelled) {
+					await applyAutoScrollResult({ cancelled: true });
+					return;
+				}
+				let result = null;
+				try {
+					const statusRes = await browser.tabs.sendMessage(tabId, { method: 'getAutoScrollStatus' });
+					if (statusRes && statusRes.lastResult) {
+						result = statusRes.lastResult;
+					}
+				} catch {}
+				if (!result) {
+					const images = await browser.tabs.sendMessage(tabId, { method: 'fetchImages' });
+					const title = await browser.tabs.sendMessage(tabId, { method: 'fetchTitle' });
+					result = { cancelled: false, images, title };
+				}
+				await applyAutoScrollResult(result);
+			} catch (err) {
+				setAutoFetchStatus('error', `Auto-Fetch failed: ${err.message || 'Could not complete auto-scroll'} (loaded 0/0 images).`);
+				isAutoScrolling = false;
+				showAutoScrollErrorOverlay(err.message);
+			} finally {
+				resetAutoScrollControls();
+			}
+		},
+	});
+};
+
+/**
+ * If auto-scroll completed while the popup was closed, show the status banner once and clear storage.
+ */
+export const consumeFinishedAutoScrollStatus = async (tabId) => {
+	if (tabId == null || isAutoScrolling) return;
+	const saved = await getAutoScrollState(tabId);
+	if (!saved || saved.inProgress || !saved.status) return;
+	await clearAutoScrollState(tabId);
+
+	if (saved.status === 'cancelled') {
+		setAutoFetchStatus('warning', 'Auto-Fetch cancelled.');
+		return;
+	}
+	if (saved.status === 'error') {
+		setAutoFetchStatus('error', `Auto-Fetch failed: ${saved.error || 'Could not complete auto-scroll'} (loaded 0/0 images).`);
+		return;
+	}
+	if (saved.status === 'completed') {
+		const filteredImages = getState('filteredImages') || [];
+		const selectedCount = filteredImages.filter((img) => img.checked).length;
+		applyAutoScrollStatusBanner(saved.totalCount ?? 0, saved.loadedCount ?? 0, selectedCount);
+	}
+};
+
+/**
+ * Auto-scroll the active tab behind a Spoiler Shield to trigger lazy-loaded images,
+ * refresh the popup image list + auto-detect, and show a loaded x/x status banner
+ * so the user can review and manually click Download.
+ */
+export const autoFetchAndScrollController = async () => {
+	if (isAutoScrolling || DownloadView.isDownloading) return;
+	isAutoScrolling = true;
+
+	setAutoFetchStatus(null);
+	showAutoScrollOverlay(5, 'Scrolling page behind spoiler shield...');
 
 	let tabId = getState('currentTabId');
-	let messageListener = null;
 
 	try {
 		if (tabId == null) {
@@ -416,22 +645,14 @@ export const autoFetchAndScrollController = async () => {
 			setState('currentTabId', tabId);
 		}
 
-		if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
-			messageListener = (message, sender) => {
-				const senderTabId = sender && sender.tab ? sender.tab.id : null;
-				if (senderTabId != null && senderTabId !== tabId) return false;
-				if (message && message.type === 'autoScrollProgress') {
-					if (progressFill && message.progress != null) {
-						progressFill.style.width = `${message.progress}%`;
-					}
-					if (progressText && message.text) {
-						progressText.textContent = message.text;
-					}
-				}
-				return false;
-			};
-			browser.runtime.onMessage.addListener(messageListener);
-		}
+		await saveAutoScrollState(tabId, {
+			inProgress: true,
+			progress: 5,
+			text: 'Scrolling page behind spoiler shield...',
+			imageCount: 0,
+		});
+
+		attachAutoScrollMessageListener(tabId);
 
 		await browser.scripting.executeScript({
 			target: { tabId },
@@ -442,88 +663,17 @@ export const autoFetchAndScrollController = async () => {
 			method: 'autoScrollAndFetch',
 		});
 
-		if (!response || response.busy) {
-			if (overlay && !DownloadView.isDownloading) {
-				overlay.classList.remove('show');
-				overlay.style.display = 'none';
-			}
-			return;
-		}
-
-		if (response.cancelled) {
-			setAutoFetchStatus('warning', 'Auto-Fetch cancelled.');
-			if (overlay && !DownloadView.isDownloading) {
-				overlay.classList.remove('show');
-				overlay.style.display = 'none';
-			}
-			return;
-		}
-
-		const freshImages = Array.isArray(response.images) ? response.images : [];
-		const freshTitle = response.title != null ? response.title : getState('title');
-		const savedQuery = getState('query') || '';
-		const savedDimensions = getState('selectedDimensionFilters') || [];
-
-		initState({ images: freshImages, title: freshTitle });
-		setState('query', savedQuery);
-		setState('selectedDimensionFilters', savedDimensions);
-		setState('filteredImages', []); // Ensure newly discovered images default to checked on applyFilters
-
-		applyFilters();
-
-		let filteredImages = getState('filteredImages') || [];
-		if (getState('autoDetectEnabled') !== false && filteredImages.length > 0) {
-			filteredImages = applyAutoDetectSelection(filteredImages);
-		} else {
-			persistAppliedFilters();
-		}
-
-		SelectAllCheckBoxView.render(filteredImages);
-		ImagesView.render(filteredImages);
-		DownloadView.render(filteredImages);
-
-		if (!filteredImages.length) {
-			await imagesController();
-		}
-
-		const totalCount = freshImages.length;
-		const loadedCount = freshImages.filter((img) => Number(img.width) > 0 && Number(img.height) > 0).length;
-		const selectedCount = filteredImages.filter((img) => img.checked).length;
-
-		if (totalCount === 0 || loadedCount === 0) {
-			setAutoFetchStatus('error', `Auto-Fetch failed: loaded ${loadedCount}/${totalCount} images.`);
-		} else if (loadedCount < totalCount) {
-			setAutoFetchStatus('warning', `Loaded ${loadedCount}/${totalCount} images (${selectedCount} selected).`);
-		} else {
-			setAutoFetchStatus('success', `Loaded ${loadedCount}/${totalCount} images (${selectedCount} selected).`);
-		}
-
-		if (overlay && !DownloadView.isDownloading) {
-			overlay.classList.remove('show');
-			overlay.style.display = 'none';
-		}
+		await clearAutoScrollState(tabId);
+		await applyAutoScrollResult(response);
 	} catch (error) {
 		console.error('Auto-Fetch / Auto-Scroll failed:', error);
+		if (tabId != null) await clearAutoScrollState(tabId);
 		setAutoFetchStatus('error', `Auto-Fetch failed: ${error.message || 'Could not complete auto-scroll'} (loaded 0/0 images).`);
-		if (overlay && errorMsg && progressText) {
-			overlayTitle.textContent = 'Auto-Fetch Failed';
-			progressText.textContent = 'Could not complete auto-scroll.';
-			errorMsg.textContent = error.message || 'Please scroll manually and click Rescan.';
-			errorMsg.classList.add('show');
-			if (closeBtn) closeBtn.style.display = 'inline-block';
-			overlay.classList.add('show', 'show-close');
-			overlay.style.display = 'flex';
-		}
-	} finally {
 		isAutoScrolling = false;
-		if (messageListener && typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
-			browser.runtime.onMessage.removeListener(messageListener);
-		}
-		if (autoFetchBtn) {
-			autoFetchBtn.disabled = false;
-			autoFetchBtn.textContent = 'Auto-Fetch / Auto-Scroll';
-		}
-		if (rescanBtn) rescanBtn.disabled = false;
+		showAutoScrollErrorOverlay(error.message);
+	} finally {
+		detachAutoScrollListener();
+		resetAutoScrollControls();
 	}
 };
 
@@ -554,7 +704,7 @@ export const init = async function ({ images, title, pageUrl }) {
 			return img;
 		});
 		setState('filteredImages', filteredImages);
-	} else if (getState('autoDetectEnabled') !== false) {
+	} else if (!isAutoScrolling && getState('autoDetectEnabled') !== false) {
 		runAutoDetectAndApply();
 		autoDetectRan = true;
 	}
@@ -564,7 +714,7 @@ export const init = async function ({ images, title, pageUrl }) {
 	// Restore user's preferred "Download as" format (CBZ/PDF/ZIP) from storage; skip if dropdown disabled (download in progress)
 	await DownloadView.restorePreferredFormat();
 
-	if (!autoDetectRan && !DownloadView.isDownloading) {
+	if (!autoDetectRan && !DownloadView.isDownloading && !isAutoScrolling) {
 		const overlay = document.querySelector('#downloading_overlay');
 		if (overlay) {
 			overlay.classList.remove('show');

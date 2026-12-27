@@ -56,8 +56,9 @@ export const initState = ({images, title}) => {
 
 }
 
-// Storage functions for persisting download state per tab (each tab has its own download state)
+// Storage functions for persisting download and auto-scroll state per tab
 const DOWNLOAD_STATE_BY_TAB_KEY = 'downloadStateByTab';
+const AUTO_SCROLL_STATE_BY_TAB_KEY = 'autoScrollStateByTab';
 
 // Get the storage API (browser.storage or chrome.storage)
 const getStorage = () => {
@@ -71,53 +72,71 @@ const getStorage = () => {
 	}
 };
 
-export const saveDownloadState = async (tabId, state) => {
+const savePerTabState = async (storageKey, tabId, stateObj, label) => {
 	try {
 		const storage = getStorage();
 		if (!storage) {
-			console.warn('Storage not available, cannot save download state');
+			console.warn(`Storage not available, cannot save ${label}`);
 			return;
 		}
-		const result = await storage.get(DOWNLOAD_STATE_BY_TAB_KEY);
-		const byTab = result[DOWNLOAD_STATE_BY_TAB_KEY] || {};
-		byTab[tabId] = state;
-		await storage.set({ [DOWNLOAD_STATE_BY_TAB_KEY]: byTab });
+		const result = await storage.get(storageKey);
+		const byTab = result[storageKey] || {};
+		byTab[tabId] = stateObj;
+		await storage.set({ [storageKey]: byTab });
 	} catch (error) {
-		console.error('Error saving download state:', error);
+		console.error(`Error saving ${label}:`, error);
 	}
 };
 
-export const getDownloadState = async (tabId) => {
+const getPerTabState = async (storageKey, tabId, label) => {
 	try {
 		const storage = getStorage();
 		if (!storage) {
-			console.warn('Storage not available, cannot get download state');
+			console.warn(`Storage not available, cannot get ${label}`);
 			return null;
 		}
-		const result = await storage.get(DOWNLOAD_STATE_BY_TAB_KEY);
-		const byTab = result[DOWNLOAD_STATE_BY_TAB_KEY] || {};
+		const result = await storage.get(storageKey);
+		const byTab = result[storageKey] || {};
 		return byTab[tabId] || null;
 	} catch (error) {
-		console.error('Error getting download state:', error);
+		console.error(`Error getting ${label}:`, error);
 		return null;
 	}
 };
 
-export const clearDownloadState = async (tabId) => {
+const clearPerTabState = async (storageKey, tabId, label) => {
 	try {
 		const storage = getStorage();
 		if (!storage) {
-			console.warn('Storage not available, cannot clear download state');
+			console.warn(`Storage not available, cannot clear ${label}`);
 			return;
 		}
-		const result = await storage.get(DOWNLOAD_STATE_BY_TAB_KEY);
-		const byTab = result[DOWNLOAD_STATE_BY_TAB_KEY] || {};
+		const result = await storage.get(storageKey);
+		const byTab = result[storageKey] || {};
 		delete byTab[tabId];
-		await storage.set({ [DOWNLOAD_STATE_BY_TAB_KEY]: byTab });
+		await storage.set({ [storageKey]: byTab });
 	} catch (error) {
-		console.error('Error clearing download state:', error);
+		console.error(`Error clearing ${label}:`, error);
 	}
 };
+
+export const saveDownloadState = (tabId, stateObj) =>
+	savePerTabState(DOWNLOAD_STATE_BY_TAB_KEY, tabId, stateObj, 'download state');
+
+export const getDownloadState = (tabId) =>
+	getPerTabState(DOWNLOAD_STATE_BY_TAB_KEY, tabId, 'download state');
+
+export const clearDownloadState = (tabId) =>
+	clearPerTabState(DOWNLOAD_STATE_BY_TAB_KEY, tabId, 'download state');
+
+export const saveAutoScrollState = (tabId, stateObj) =>
+	savePerTabState(AUTO_SCROLL_STATE_BY_TAB_KEY, tabId, stateObj, 'auto-scroll state');
+
+export const getAutoScrollState = (tabId) =>
+	getPerTabState(AUTO_SCROLL_STATE_BY_TAB_KEY, tabId, 'auto-scroll state');
+
+export const clearAutoScrollState = (tabId) =>
+	clearPerTabState(AUTO_SCROLL_STATE_BY_TAB_KEY, tabId, 'auto-scroll state');
 
 // Per-page applied filters and image selection (URL filter, dimension filter, checked state)
 const APPLIED_FILTERS_STORAGE_KEY = 'appliedFiltersByPage';

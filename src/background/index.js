@@ -139,19 +139,60 @@ function runWithConcurrencyLimit(fn) {
 }
 
 const DOWNLOAD_STATE_BY_TAB_KEY = 'downloadStateByTab';
+const AUTO_SCROLL_STATE_BY_TAB_KEY = 'autoScrollStateByTab';
 
-// Clear a tab's download state in storage (so reopening that tab's popup won't show stale overlay)
-const clearDownloadStateForTab = (tabId) => {
+const saveTabStorageState = (storageKey, tabId, value) => {
   if (tabId == null) return;
-  browser.storage.local.get(DOWNLOAD_STATE_BY_TAB_KEY).then((result) => {
-    const byTab = result[DOWNLOAD_STATE_BY_TAB_KEY] || {};
-    delete byTab[tabId];
-    return browser.storage.local.set({ [DOWNLOAD_STATE_BY_TAB_KEY]: byTab });
+  browser.storage.local.get(storageKey).then((result) => {
+    const byTab = result[storageKey] || {};
+    byTab[tabId] = value;
+    return browser.storage.local.set({ [storageKey]: byTab });
   }).catch(() => {});
 };
 
+const clearTabStorageState = (storageKey, tabId) => {
+  if (tabId == null) return;
+  browser.storage.local.get(storageKey).then((result) => {
+    const byTab = result[storageKey] || {};
+    delete byTab[tabId];
+    return browser.storage.local.set({ [storageKey]: byTab });
+  }).catch(() => {});
+};
+
+// Clear a tab's download state in storage (so reopening that tab's popup won't show stale overlay)
+const clearDownloadStateForTab = (tabId) => clearTabStorageState(DOWNLOAD_STATE_BY_TAB_KEY, tabId);
+const clearAutoScrollStateForTab = (tabId) => clearTabStorageState(AUTO_SCROLL_STATE_BY_TAB_KEY, tabId);
+
 // Handle individual image fetch requests (for CORS bypass)
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'autoScrollProgress') {
+    const senderTabId = sender && sender.tab ? sender.tab.id : null;
+    if (senderTabId != null) {
+      saveTabStorageState(AUTO_SCROLL_STATE_BY_TAB_KEY, senderTabId, {
+        inProgress: true,
+        progress: message.progress ?? 5,
+        text: message.text || 'Scrolling page behind spoiler shield...',
+        imageCount: message.imageCount || 0,
+      });
+    }
+    return false;
+  }
+
+  if (message.type === 'autoScrollComplete') {
+    const senderTabId = sender && sender.tab ? sender.tab.id : null;
+    if (senderTabId != null) {
+      const status = message.error ? 'error' : (message.cancelled ? 'cancelled' : 'completed');
+      saveTabStorageState(AUTO_SCROLL_STATE_BY_TAB_KEY, senderTabId, {
+        inProgress: false,
+        status,
+        totalCount: message.totalCount ?? 0,
+        loadedCount: message.loadedCount ?? 0,
+        error: message.error || null,
+      });
+    }
+    return false;
+  }
+
   // Forward progress messages from content script to popup
   if (message.type === 'downloadProgress') {
     const senderTabId = sender && sender.tab ? sender.tab.id : null;
@@ -252,13 +293,15 @@ browser.runtime.onConnect.addListener(function(port) {
   });
 });
 
-// Clear download state if the user refreshes the page (navigates) or closes the tab
+// Clear download and auto-scroll state if the user refreshes the page (navigates) or closes the tab
 browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'loading') {
     clearDownloadStateForTab(tabId);
+    clearAutoScrollStateForTab(tabId);
   }
 });
 
 browser.tabs.onRemoved.addListener((tabId, removeInfo) => {
   clearDownloadStateForTab(tabId);
+  clearAutoScrollStateForTab(tabId);
 });

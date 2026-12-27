@@ -1,4 +1,4 @@
-import { init } from './controller';
+import { init, restoreAutoScrollOverlayFromStorage, clearIdleAutoScrollUi, resumeAutoScrollTracking, consumeFinishedAutoScrollStatus } from './controller';
 import { setState } from './model';
 import DownloadView from './views/DownloadView';
 
@@ -12,17 +12,49 @@ import DownloadView from './views/DownloadView';
 		setState('currentTabId', tabId);
 		// Restore download overlay only if this tab had an active download
 		await DownloadView.restoreDownloadState(tabId);
+		// Immediately restore auto-scroll progress overlay if active in storage
+		const restoredFromStorage = await restoreAutoScrollOverlayFromStorage(tabId);
 
 		// Inject content script using Manifest V3 API
 		await browser.scripting.executeScript({
-			target: { tabId: tabs[0].id },
+			target: { tabId },
 			files: ['./content.bundle.js']
 		});
 
-		const images = await browser.tabs.sendMessage(tabs[0].id, { method: 'fetchImages' });
-		const title = await browser.tabs.sendMessage(tabs[0].id, { method: 'fetchTitle' });
+		let scrollStatus = null;
+		try {
+			scrollStatus = await browser.tabs.sendMessage(tabId, { method: 'getAutoScrollStatus' });
+		} catch {}
+
+		let images;
+		let title;
+		if (scrollStatus && scrollStatus.inProgress) {
+			resumeAutoScrollTracking(tabId, scrollStatus);
+			images = [];
+			title = await browser.tabs.sendMessage(tabId, { method: 'fetchTitle' });
+		} else {
+			if (restoredFromStorage) {
+				clearIdleAutoScrollUi();
+			}
+			if (
+				scrollStatus &&
+				scrollStatus.lastResult &&
+				!scrollStatus.lastResult.cancelled &&
+				Array.isArray(scrollStatus.lastResult.images) &&
+				scrollStatus.lastResult.images.length > 0
+			) {
+				images = scrollStatus.lastResult.images;
+				title = scrollStatus.lastResult.title || await browser.tabs.sendMessage(tabId, { method: 'fetchTitle' });
+			} else {
+				images = await browser.tabs.sendMessage(tabId, { method: 'fetchImages' });
+				title = await browser.tabs.sendMessage(tabId, { method: 'fetchTitle' });
+			}
+		}
 
 		await init({ images, title, pageUrl });
+		if (!scrollStatus || !scrollStatus.inProgress) {
+			await consumeFinishedAutoScrollStatus(tabId);
+		}
 	} catch (e) {
 		console.error(e.message);
 	}
