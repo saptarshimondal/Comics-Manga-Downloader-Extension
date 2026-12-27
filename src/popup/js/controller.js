@@ -2,7 +2,7 @@ import ImagesView from './views/ImagesView';
 import DownloadView from './views/DownloadView';
 import SearchView from './views/SearchView';
 import SelectAllCheckBoxView from './views/SelectAllCheckBoxView';
-import { initState, getState, setState, getAppliedFiltersForPage, saveAppliedFiltersForPage, buildAppliedFiltersState, saveAutoScrollState, getAutoScrollState, clearAutoScrollState } from './model';
+import { initState, getState, setState, getAppliedFiltersForPage, saveAppliedFiltersForPage, buildAppliedFiltersState, saveAutoScrollState, getAutoScrollState, clearAutoScrollState, notifyPopupOverlayState } from './model';
 import { dump } from './helpers';
 import { autoDetectPages } from '../../utils/autoDetectPages';
 
@@ -19,6 +19,10 @@ const imageKey = (img) => `${img.src}|${img.type || (img.src && img.src.startsWi
 
 let isAutoScrolling = false;
 let activeAutoScrollListener = null;
+
+const syncActionOverlay = (active, progress = null, label = '') => {
+	notifyPopupOverlayState(getState('currentTabId'), active, progress, label);
+};
 
 const applyAutoDetectSelection = (filteredImages) => {
 	const result = autoDetectPages(filteredImages);
@@ -100,6 +104,7 @@ export const runAutoDetectAndApply = (force = false) => {
 		if (closeBtn) closeBtn.style.display = 'none';
 		overlay.classList.add('show');
 		overlay.style.display = 'flex';
+		syncActionOverlay(true, null, 'Scanning pages...');
 	}
 
 	setTimeout(() => {
@@ -116,6 +121,7 @@ export const runAutoDetectAndApply = (force = false) => {
 		if (overlay && !DownloadView.isDownloading && !isAutoScrolling) {
 			overlay.classList.remove('show');
 			overlay.style.display = 'none';
+			syncActionOverlay(false);
 		}
 	}, 50);
 };
@@ -394,6 +400,7 @@ const showAutoScrollOverlay = (progress = 5, text = 'Scrolling page behind spoil
 		if (closeBtn) closeBtn.style.display = 'none';
 		overlay.classList.add('show');
 		overlay.style.display = 'flex';
+		syncActionOverlay(true, progress ?? 5, text || 'Auto-Fetching Pages...');
 	}
 };
 
@@ -420,10 +427,12 @@ const hideAutoScrollOverlayIfIdle = () => {
 	if (overlay && !DownloadView.isDownloading && !isAutoScrolling) {
 		overlay.classList.remove('show');
 		overlay.style.display = 'none';
+		syncActionOverlay(false);
 	}
 };
 
 const showAutoScrollErrorOverlay = (errorMessage) => {
+	syncActionOverlay(false);
 	const overlay = document.querySelector('#downloading_overlay');
 	const overlayTitle = document.querySelector('#download_overlay_title');
 	const progressText = document.querySelector('#download_progress_text');
@@ -524,6 +533,7 @@ const attachAutoScrollMessageListener = (tabId, { onComplete } = {}) => {
 			if (progressText && message.text) {
 				progressText.textContent = message.text;
 			}
+			syncActionOverlay(true, message.progress ?? null, message.text || 'Auto-Fetching Pages...');
 		} else if (message && message.type === 'autoScrollComplete' && typeof onComplete === 'function') {
 			onComplete(message);
 		}
@@ -720,6 +730,7 @@ export const init = async function ({ images, title, pageUrl }) {
 			overlay.classList.remove('show');
 			overlay.style.display = 'none';
 		}
+		syncActionOverlay(false);
 	}
 
 	// Sync URL filter input and dimension filter UI from state

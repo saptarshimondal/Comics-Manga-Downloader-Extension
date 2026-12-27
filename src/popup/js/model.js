@@ -138,6 +138,27 @@ export const getAutoScrollState = (tabId) =>
 export const clearAutoScrollState = (tabId) =>
 	clearPerTabState(AUTO_SCROLL_STATE_BY_TAB_KEY, tabId, 'auto-scroll state');
 
+/**
+ * Notify the background script of the popup progress overlay state for the current tab
+ * so the browser extension icon reflects active progress and resets when closed.
+ */
+export const notifyPopupOverlayState = (tabId, active, progress = null, label = '') => {
+	if (tabId == null) return;
+	if (typeof browser === 'undefined' || !browser.runtime || typeof browser.runtime.sendMessage !== 'function') return;
+	try {
+		const res = browser.runtime.sendMessage({
+			type: 'popupOverlayState',
+			tabId,
+			active: Boolean(active),
+			progress,
+			label,
+		});
+		if (res && typeof res.catch === 'function') {
+			res.catch(() => {});
+		}
+	} catch {}
+};
+
 // Per-page applied filters and image selection (URL filter, dimension filter, checked state)
 const APPLIED_FILTERS_STORAGE_KEY = 'appliedFiltersByPage';
 

@@ -18,6 +18,7 @@ const mockAutoDetectPages = jest.fn().mockReturnValue({
 const mockSaveAutoScrollState = jest.fn().mockResolvedValue(undefined);
 const mockGetAutoScrollState = jest.fn().mockResolvedValue(null);
 const mockClearAutoScrollState = jest.fn().mockResolvedValue(undefined);
+const mockNotifyPopupOverlayState = jest.fn();
 
 jest.mock('../model', () => ({
 	getState: (key) => mockState[key],
@@ -35,6 +36,7 @@ jest.mock('../model', () => ({
 	saveAutoScrollState: (...a) => mockSaveAutoScrollState(...a),
 	getAutoScrollState: (...a) => mockGetAutoScrollState(...a),
 	clearAutoScrollState: (...a) => mockClearAutoScrollState(...a),
+	notifyPopupOverlayState: (...a) => mockNotifyPopupOverlayState(...a),
 }));
 
 jest.mock('../../../utils/autoDetectPages', () => ({
@@ -368,5 +370,8 @@ describe('auto-scroll restoration across popup reopen', () => {
 		expect(elementMap.autoFetchStatus.textContent).toBe('Loaded 2/2 images (2 selected).');
 		expect(selectorMap['#downloading_overlay'].style.display).toBe('none');
 		expect(elementMap.autoFetchScroll.disabled).toBe(false);
+		expect(mockNotifyPopupOverlayState).toHaveBeenCalledWith(77, true, 30, 'Scrolling...');
+		expect(mockNotifyPopupOverlayState).toHaveBeenCalledWith(77, true, 75, 'Loading pages safely… (2 images detected)');
+		expect(mockNotifyPopupOverlayState).toHaveBeenCalledWith(77, false, null, '');
 	});
 });

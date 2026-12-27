@@ -1,5 +1,5 @@
 import { init, restoreAutoScrollOverlayFromStorage, clearIdleAutoScrollUi, resumeAutoScrollTracking, consumeFinishedAutoScrollStatus } from './controller';
-import { setState } from './model';
+import { setState, getState, notifyPopupOverlayState } from './model';
 import DownloadView from './views/DownloadView';
 
 (async function () {
@@ -10,10 +10,22 @@ import DownloadView from './views/DownloadView';
 		const pageUrl = tabs[0].url || '';
 		// Set current tab so download state and progress are scoped to this tab only
 		setState('currentTabId', tabId);
+
+		// Register open popup port so background knows when popup closes
+		if (browser.runtime && typeof browser.runtime.connect === 'function') {
+			try {
+				const popupPort = browser.runtime.connect({ name: 'popup' });
+				popupPort.postMessage({ type: 'initPopupPort', tabId });
+			} catch {}
+		}
+
 		// Restore download overlay only if this tab had an active download
-		await DownloadView.restoreDownloadState(tabId);
+		const restoredDownload = await DownloadView.restoreDownloadState(tabId);
 		// Immediately restore auto-scroll progress overlay if active in storage
 		const restoredFromStorage = await restoreAutoScrollOverlayFromStorage(tabId);
+		if (!restoredDownload && !restoredFromStorage) {
+			notifyPopupOverlayState(tabId, true, null, 'Scanning pages...');
+		}
 
 		// Inject content script using Manifest V3 API
 		await browser.scripting.executeScript({
@@ -57,5 +69,6 @@ import DownloadView from './views/DownloadView';
 		}
 	} catch (e) {
 		console.error(e.message);
+		notifyPopupOverlayState(getState('currentTabId'), false);
 	}
 })();

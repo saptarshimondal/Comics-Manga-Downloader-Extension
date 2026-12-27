@@ -1,5 +1,5 @@
 import View from './View';
-import { getState, saveDownloadState, getDownloadState, clearDownloadState, getPreferredDownloadFormat, savePreferredDownloadFormat } from '../model';
+import { getState, saveDownloadState, getDownloadState, clearDownloadState, getPreferredDownloadFormat, savePreferredDownloadFormat, notifyPopupOverlayState } from '../model';
 import { sanitizeFileName, getOverlayTitleForDownloadFormat } from '../helpers';
 
 const getCurrentTabId = () => getState('currentTabId');
@@ -176,6 +176,7 @@ class DownloadView extends View {
 					? 'Download complete!'
 					: (savedState.progressText || 'Download in progress...');
 				this._updateProgress(progress, progressText);
+				notifyPopupOverlayState(tabId, true, progress, progressText);
 
 				// Reattach progress listener
 				this._setupProgressListener();
@@ -386,6 +387,7 @@ class DownloadView extends View {
 		this._updateProgress(0, 'Preparing download...')
 		const tabId = getCurrentTabId();
 		if (tabId != null) {
+			notifyPopupOverlayState(tabId, true, 0, getOverlayTitleForDownloadFormat(format));
 			saveDownloadState(tabId, {
 				isDownloading: true,
 				progress: 0,
@@ -427,7 +429,10 @@ class DownloadView extends View {
 		this._hideOverlayCloseButton()
 		this._updateProgress(0, '')
 		const tabId = getCurrentTabId();
-		if (tabId != null) clearDownloadState(tabId);
+		if (tabId != null) {
+			clearDownloadState(tabId);
+			notifyPopupOverlayState(tabId, false);
+		}
 		
 		// Clear close timeout
 		if (this._closeTimeout) {
@@ -455,7 +460,10 @@ class DownloadView extends View {
 		this._downloadComplete = false
 		this._showOverlayCloseButton()
 		const tabId = getCurrentTabId();
-		if (tabId != null) clearDownloadState(tabId);
+		if (tabId != null) {
+			clearDownloadState(tabId);
+			notifyPopupOverlayState(tabId, false);
+		}
 		
 		// Clear close timeout on error
 		if (this._closeTimeout) {
@@ -488,9 +496,12 @@ class DownloadView extends View {
 
 	updateProgress(percentage, text) {
 		this._updateProgress(percentage, text);
+		const tabId = getCurrentTabId();
+		if (tabId != null) {
+			notifyPopupOverlayState(tabId, true, percentage, text || getOverlayTitleForDownloadFormat(this._activeDownloadFormat || 'cbz'));
+		}
 		// Never persist state at 100% or when complete – we clear that tab's state on completion
 		if (percentage >= 100) return;
-		const tabId = getCurrentTabId();
 		if (tabId == null) return;
 		const formatToSave = this._activeDownloadFormat || 'cbz';
 		if (this._isDownloading) {

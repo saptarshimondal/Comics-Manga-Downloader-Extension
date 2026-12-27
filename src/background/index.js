@@ -1,5 +1,6 @@
 import { getBase64ImageMime } from '../popup/js/helpers';
 import { fetchImageWithRetry, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_ATTEMPTS } from './imageFetch.js';
+import { setTabActionProgress, resetTabActionIcon } from './actionProgress.js';
 
 const getImagesData = async (images, progressCallback) => {
   let image = undefined,
@@ -140,6 +141,9 @@ function runWithConcurrencyLimit(fn) {
 
 const DOWNLOAD_STATE_BY_TAB_KEY = 'downloadStateByTab';
 const AUTO_SCROLL_STATE_BY_TAB_KEY = 'autoScrollStateByTab';
+const openPopupCountByTab = new Map();
+
+const hasOpenPopupForTab = (tabId) => (openPopupCountByTab.get(tabId) || 0) > 0;
 
 const saveTabStorageState = (storageKey, tabId, value) => {
   if (tabId == null) return;
@@ -165,15 +169,32 @@ const clearAutoScrollStateForTab = (tabId) => clearTabStorageState(AUTO_SCROLL_S
 
 // Handle individual image fetch requests (for CORS bypass)
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'popupOverlayState') {
+    if (message.tabId != null) {
+      if (message.active) {
+        setTabActionProgress(message.tabId, {
+          progress: message.progress ?? null,
+          label: message.label || 'Working...',
+        });
+      } else {
+        resetTabActionIcon(message.tabId);
+      }
+    }
+    return false;
+  }
+
   if (message.type === 'autoScrollProgress') {
     const senderTabId = sender && sender.tab ? sender.tab.id : null;
     if (senderTabId != null) {
+      const progress = message.progress ?? 5;
+      const text = message.text || 'Scrolling page behind spoiler shield...';
       saveTabStorageState(AUTO_SCROLL_STATE_BY_TAB_KEY, senderTabId, {
         inProgress: true,
-        progress: message.progress ?? 5,
-        text: message.text || 'Scrolling page behind spoiler shield...',
+        progress,
+        text,
         imageCount: message.imageCount || 0,
       });
+      setTabActionProgress(senderTabId, { progress, label: 'Auto-Fetching Pages...' });
     }
     return false;
   }
@@ -189,6 +210,9 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         loadedCount: message.loadedCount ?? 0,
         error: message.error || null,
       });
+      if (!hasOpenPopupForTab(senderTabId)) {
+        resetTabActionIcon(senderTabId);
+      }
     }
     return false;
   }
@@ -197,8 +221,20 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'downloadProgress') {
     const senderTabId = sender && sender.tab ? sender.tab.id : null;
     // When download completed or error, clear that tab's state so reopening that tab's popup won't show overlay
-    if (senderTabId != null && (message.progress >= 100 || message.error)) {
-      clearDownloadStateForTab(senderTabId);
+    if (senderTabId != null) {
+      if (message.progress >= 100 || message.error) {
+        clearDownloadStateForTab(senderTabId);
+        if (hasOpenPopupForTab(senderTabId) && message.progress >= 100 && !message.error) {
+          setTabActionProgress(senderTabId, { progress: 100, label: message.text || 'Download complete!' });
+        } else {
+          resetTabActionIcon(senderTabId);
+        }
+      } else {
+        setTabActionProgress(senderTabId, {
+          progress: message.progress ?? 0,
+          label: message.text || 'Downloading...',
+        });
+      }
     }
     // Explicitly forward to popup by sending a new message
     browser.runtime.sendMessage({
@@ -267,6 +303,39 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 browser.runtime.onConnect.addListener(function(port) {
+  if (port.name === 'popup') {
+    let portTabId = null;
+    port.onMessage.addListener((msg) => {
+      if (msg && msg.type === 'initPopupPort' && msg.tabId != null && portTabId == null) {
+        portTabId = msg.tabId;
+        openPopupCountByTab.set(portTabId, (openPopupCountByTab.get(portTabId) || 0) + 1);
+      }
+    });
+    port.onDisconnect.addListener(async () => {
+      if (portTabId == null) return;
+      const next = Math.max(0, (openPopupCountByTab.get(portTabId) || 1) - 1);
+      if (next === 0) openPopupCountByTab.delete(portTabId);
+      else openPopupCountByTab.set(portTabId, next);
+
+      if (next === 0) {
+        try {
+          const [dlRes, scrollRes] = await Promise.all([
+            browser.storage.local.get(DOWNLOAD_STATE_BY_TAB_KEY).catch(() => ({})),
+            browser.storage.local.get(AUTO_SCROLL_STATE_BY_TAB_KEY).catch(() => ({})),
+          ]);
+          const dlActive = Boolean(dlRes?.[DOWNLOAD_STATE_BY_TAB_KEY]?.[portTabId]?.isDownloading);
+          const scrollActive = Boolean(scrollRes?.[AUTO_SCROLL_STATE_BY_TAB_KEY]?.[portTabId]?.inProgress);
+          if (!dlActive && !scrollActive) {
+            resetTabActionIcon(portTabId);
+          }
+        } catch {
+          resetTabActionIcon(portTabId);
+        }
+      }
+    });
+    return;
+  }
+
   port.onMessage.addListener(async data => {
     
     if(data.method === 'getImagesData'){
@@ -298,10 +367,13 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'loading') {
     clearDownloadStateForTab(tabId);
     clearAutoScrollStateForTab(tabId);
+    resetTabActionIcon(tabId);
   }
 });
 
 browser.tabs.onRemoved.addListener((tabId, removeInfo) => {
   clearDownloadStateForTab(tabId);
   clearAutoScrollStateForTab(tabId);
+  openPopupCountByTab.delete(tabId);
+  resetTabActionIcon(tabId);
 });
