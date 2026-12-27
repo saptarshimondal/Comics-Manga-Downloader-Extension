@@ -147,15 +147,28 @@ describe('autoScroll & Spoiler Shield', () => {
     const shield = createSpoilerShield();
 
     const shieldEl = doc.getElementById('cmd-spoiler-shield');
+    const styleEl = doc.getElementById('cmd-spoiler-shield-style');
+    const spinnerEl = doc.getElementById('cmd-spoiler-shield-spinner');
+    const titleEl = doc.getElementById('cmd-spoiler-shield-title');
+    const statusEl = doc.getElementById('cmd-spoiler-shield-status');
+    const cancelEl = doc.getElementById('cmd-spoiler-shield-cancel');
+
     expect(shieldEl).not.toBeNull();
     expect(shieldEl.tagName).toBe('DIV');
     expect(shieldEl.style.getPropertyValue('position')).toBe('fixed');
     expect(shieldEl.style.getPropertyValue('opacity')).toBe('1');
     expect(shieldEl.style.getPropertyValue('z-index')).toBe('2147483647');
+    expect(shieldEl.style.getPropertyValue('pointer-events')).toBe('auto');
+    expect(shieldEl.style.getPropertyValue('cursor')).toBe('default');
+    expect(spinnerEl.style.getPropertyValue('cursor')).toBe('default');
+    expect(titleEl.style.getPropertyValue('cursor')).toBe('default');
+    expect(statusEl.style.getPropertyValue('cursor')).toBe('default');
+    expect(cancelEl.style.getPropertyValue('cursor')).toBe('pointer');
+    expect(styleEl.textContent).toContain('cursor: default !important');
+    expect(styleEl.textContent).toContain('cursor: pointer !important');
     expect(shieldEl.children.some((c) => c.tagName === 'IMG' || c.tagName === 'CANVAS')).toBe(false);
 
     shield.updateStatus('Testing status');
-    const statusEl = doc.getElementById('cmd-spoiler-shield-status');
     expect(statusEl.textContent).toBe('Testing status');
 
     shield.remove();

@@ -62,6 +62,13 @@ export const createSpoilerShield = ({ onCancel } = {}) => {
         border-radius: 50%;
         animation: cmdSpoilerSpin 0.85s linear infinite;
       }
+      #${SHIELD_ID},
+      #${SHIELD_ID} * {
+        cursor: default !important;
+      }
+      #${SHIELD_ID} #${SHIELD_ID}-cancel {
+        cursor: pointer !important;
+      }
       #${SHIELD_ID}-cancel:hover {
         background: rgba(255, 255, 255, 0.16) !important;
       }
@@ -94,7 +101,8 @@ export const createSpoilerShield = ({ onCancel } = {}) => {
     margin: '0',
     padding: '24px',
     'box-sizing': 'border-box',
-    'pointer-events': 'all',
+    'pointer-events': 'auto',
+    cursor: 'default',
     color: '#f3f4f6',
     'font-family': 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
     'text-align': 'center',
@@ -109,6 +117,7 @@ export const createSpoilerShield = ({ onCancel } = {}) => {
     border: '4px solid rgba(255, 255, 255, 0.2)',
     'border-top-color': '#3b82f6',
     'box-sizing': 'border-box',
+    cursor: 'default',
   });
 
   const titleEl = document.createElement('div');
@@ -118,6 +127,7 @@ export const createSpoilerShield = ({ onCancel } = {}) => {
     'font-size': '18px',
     'font-weight': '600',
     color: '#ffffff',
+    cursor: 'default',
   });
 
   const statusEl = document.createElement('div');
@@ -127,6 +137,7 @@ export const createSpoilerShield = ({ onCancel } = {}) => {
     'font-size': '14px',
     color: '#cbd5e1',
     'max-width': '420px',
+    cursor: 'default',
   });
 
   const cancelBtn = document.createElement('button');
