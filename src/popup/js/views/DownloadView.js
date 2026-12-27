@@ -515,7 +515,7 @@ class DownloadView extends View {
 	addHandlerDownloader(handler){
 		this._parent.addEventListener('click', async () => {
 			if(this._isDownloading) return
-			
+
 			if(this._fileName.value){
 				// Sanitize filename (base name only; extension added per format)
 				let baseName = sanitizeFileName(this._fileName.value.trim());
@@ -530,14 +530,14 @@ class DownloadView extends View {
 				const downloadType = (format === 'cbz' || format === 'zip') ? 'jspdf' : this._downloadType.value;
 
 				this.showDownloadingOverlay()
-				
+
 				try {
 					await handler(baseName, downloadType, format, (progress, text) => {
 						if (progress !== undefined) {
 							this.updateProgress(progress, text)
 						}
 					})
-					
+
 					if (downloadType !== 'jspdf') {
 						const tabId = getCurrentTabId();
 						if (tabId != null) clearDownloadState(tabId);
@@ -570,7 +570,7 @@ class DownloadView extends View {
 			else{
 				this._fileName.focus();
 			}
-		});	
+		});
 	}
 }
 

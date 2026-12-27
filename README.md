@@ -125,10 +125,10 @@ A simple cross-browser extension to download comics / manga as CBZ, PDF, or ZIP 
 ## Quick Start
 
 1. Install the extension (see **<a href="#installation">Installation</a>** below).
-2. Open a chapter/page and **wait for images to load** (scroll once if the site lazy-loads).
+2. Open a chapter/page.
 3. Click the extension icon.
-4. (Optional) Keep **Auto-detect pages** ON to preselect likely comic pages, or turn it OFF to select everything.
-5. Choose **CBZ / PDF / ZIP**, enter a filename, and click **Download**.
+4. For lazy-loading sites, click **Auto-Fetch / Auto-Scroll** to automatically scroll the page behind an opaque **Spoiler Shield** and populate all images into the popup list (without starting an automatic download).
+5. Keep **Auto-detect pages** ON (or turn it OFF to select everything), review the loaded images, choose **CBZ / PDF / ZIP**, enter a filename, and click **Download**.
 
 ## Supported sites and limitations
 
@@ -157,7 +157,7 @@ This extension only needs a few permissions to work:
 ## Troubleshooting
 
 **Pages are missing / blank**
-- Many readers lazy-load pages. Scroll through the chapter once, then click **Rescan**.
+- Many readers lazy-load pages. Click **Auto-Fetch / Auto-Scroll** in the popup to scroll the full page behind a Spoiler Shield and trigger all lazy-loaded images automatically (or scroll through the chapter manually and click **Rescan**).
 - Try turning **Auto-detect pages** OFF and manually select pages.
 
 **PDF margins look wrong (Built-in Browser method)**
@@ -174,6 +174,13 @@ This extension only needs a few permissions to work:
   - **Download as** options are ordered: **CBZ** → **PDF** → **ZIP**.
   - Default is **CBZ** on first run. Your chosen format is remembered (saved in browser storage) and restored the next time you open the popup.
 
+- **Auto-Fetch / Auto-Scroll (Spoiler Shield)**
+  - Click **Auto-Fetch / Auto-Scroll** to automatically load lazy-loaded chapters without exposing spoilers.
+  - Injects a full-screen, opaque **Spoiler Shield** overlay with a loading spinner over the webpage while dynamically scrolling (`window.scrollBy`, with automatic fallback for inner scroll containers on SPA readers).
+  - Uses scroll-height tracking and a `MutationObserver` to detect when the absolute bottom has settled and all lazy-loaded images are triggered.
+  - Restores your scroll position, removes the Spoiler Shield, populates the popup's images section with your active filters / **Auto-detect pages** selection, and displays a status message (`Loaded x/x images`) so you can review and click **Download** manually.
+  - Includes a **Cancel** button on the shield overlay to abort safely at any time.
+
 - **Auto-detect pages**
   - An **Auto-detect pages (recommended)** toggle lets the extension automatically detect and select page images.
   - Default is **ON**; the toggle state is saved and restored.
@@ -186,12 +193,14 @@ This extension only needs a few permissions to work:
 <!-- HOW TO USE -->
 ## How to use
 - Visit any website.
-- Wait for all images to finish loading.
 - Click the extension icon to open the extension popup.
-- **Auto-detect (optional):** Use **Auto-detect pages** to have the extension preselect page images, or turn it off to select all images. Use **Rescan** to run auto-detect again at any time.
-- Select or adjust the images you want to include in the output.
-- You can filter images by image dimensions or by image URL.
-- Enter a file name, choose **Download as** (**CBZ** by default; **PDF** or **ZIP**; your choice is remembered), choose a download method, and click **Download**.
+- **Lazy-loaded pages (recommended):** Click **Auto-Fetch / Auto-Scroll**. An opaque **Spoiler Shield** hides the page while auto-scrolling loads all images, restores your scroll position, removes the shield, updates the images section with a `Loaded x/x images` status message, and waits for you to click **Download**.
+- **Manual / pre-loaded pages:**
+  - Wait for all images to finish loading.
+  - **Auto-detect (optional):** Use **Auto-detect pages** to have the extension preselect page images, or turn it off to select all images. Use **Rescan** to run auto-detect again at any time.
+  - Select or adjust the images you want to include in the output.
+  - You can filter images by image dimensions or by image URL.
+  - Enter a file name, choose **Download as** (**CBZ** by default; **PDF** or **ZIP**; your choice is remembered), choose a download method, and click **Download**.
   - **CBZ** (default): Direct download; images are packaged in page order (e.g. 001.jpg, 002.png).
   - **PDF**: Direct download or Built-in browser (print to PDF).
   - **ZIP**: Direct download only; images are packaged in page order.
@@ -378,6 +387,7 @@ Please read the following to setup the project locally for development.
 - [x] Add select all checkbox
 - [x] Add "Direct download" feature
 - [x] Migrate to Manifest v3
+- [x] Auto-Fetch / Auto-Scroll with Spoiler Shield for lazy-loaded pages
 
 See the [open issues](https://github.com/saptarshimondal/Comics-Manga-Downloader-Extension/issues) for a full list of proposed features (and known issues).
 

@@ -339,7 +339,50 @@ label {
 #autoDetectRescan:hover {
   background: var(--neutral-lighter);
 }
+#autoFetchScroll {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  min-height: 28px;
+  border-radius: var(--border-radius-md);
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--neutral-lightest);
+  cursor: pointer;
+  transition: var(--transition-background);
+}
+#autoFetchScroll:hover:not(:disabled) {
+  background: var(--accent-dark);
+  border-color: var(--accent-dark);
+}
+#autoFetchScroll:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
 .auto-detect-hint {
   color: var(--warning);
   font-style: italic;
+}
+.auto-fetch-status {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: var(--border-radius-md);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.auto-fetch-status.success {
+  background: rgba(39, 174, 96, 0.12);
+  border: 1px solid rgba(39, 174, 96, 0.35);
+  color: var(--success);
+}
+.auto-fetch-status.warning {
+  background: rgba(243, 156, 18, 0.12);
+  border: 1px solid rgba(243, 156, 18, 0.35);
+  color: #b45309;
+}
+.auto-fetch-status.error {
+  background: rgba(231, 76, 60, 0.12);
+  border: 1px solid rgba(231, 76, 60, 0.35);
+  color: var(--danger);
 }

@@ -1,5 +1,6 @@
 import { srcType, getBase64Image, calculateAspectRatioFit, getBase64ImageMime, dump, normalizeImageUrl, detectImageType, isLikelyHtml } from '../popup/js/helpers';
 import { getPaddedEntryName, mimeToExtension } from '../popup/js/archiveHelpers';
+import { autoScrollPage } from './autoScroll';
 import { jsPDF } from 'jspdf';
 import FileSaver from 'file-saver';
 import JSZip from 'jszip';
@@ -10,6 +11,7 @@ import JSZip from 'jszip';
     return false;
   }
   window.hasRun = true;
+  let cancelActiveScroll = null;
 
   const fetchImages = function () {
     const imgs = document.querySelectorAll("img");
@@ -565,11 +567,74 @@ import JSZip from 'jszip';
 
 
 
+  const mergeSnapshotsWithImages = (domImages, snapshots) => {
+    if (!Array.isArray(snapshots) || !snapshots.length) return domImages;
+    const baseHref = typeof location !== 'undefined' ? location.href : '';
+    const seen = new Set();
+    for (const img of domImages) {
+      const n = normalizeImageUrl(img.originalSrc || img.src, baseHref);
+      if (n) seen.add(n);
+    }
+    const merged = domImages.slice();
+    for (const snap of snapshots) {
+      const n = normalizeImageUrl(snap.originalSrc || snap.src, baseHref);
+      if (n && !seen.has(n)) {
+        seen.add(n);
+        merged.push(snap);
+      }
+    }
+    return merged;
+  };
+
   const handler = function (data) {   
     if(data.method === 'fetchImages'){
       const images = fetchImages();
       
       return Promise.resolve(images)
+    }
+
+    if (data.method === 'cancelAutoScroll') {
+      if (typeof cancelActiveScroll === 'function') {
+        cancelActiveScroll();
+      }
+      return Promise.resolve({ cancelled: true });
+    }
+
+    if (data.method === 'autoScrollAndFetch') {
+      if (cancelActiveScroll) {
+        return Promise.resolve({ busy: true, cancelled: false, images: [], title: fetchTitle() });
+      }
+      let cancelledByCaller = false;
+      cancelActiveScroll = () => {
+        cancelledByCaller = true;
+      };
+      return (async () => {
+        try {
+          const scrollResult = await autoScrollPage({
+            isCancelled: () => cancelledByCaller,
+            onProgress: (progress, text, imageCount) => {
+              browser.runtime.sendMessage({
+                type: 'autoScrollProgress',
+                progress,
+                text,
+                imageCount,
+              }).catch(() => {});
+            },
+          });
+
+          const title = fetchTitle();
+          if (scrollResult.cancelled) {
+            return { cancelled: true, images: [], title };
+          }
+
+          const domImages = fetchImages();
+          const images = mergeSnapshotsWithImages(domImages, scrollResult.snapshots);
+
+          return { cancelled: false, images, title };
+        } finally {
+          cancelActiveScroll = null;
+        }
+      })();
     }
 
     if(data.method === 'generatePDF'){
